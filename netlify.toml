@@ -1,0 +1,25 @@
+# Netlify-configuratie voor de digitale kerstboom.
+# Stel bij het aanmaken van de site "Base directory" in op: kerstboom
+# en zet de omgevingsvariabele ADMIN_PASSWORD (Site configuration > Environment variables).
+
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+  command = ""
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["lib/**"]
+
+# Elke route (/, /groep-4, /beheer) laadt de app; /api/* gaat naar de function.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"

@@ -1,0 +1,11 @@
+{
+  "name": "Kerstontbijt – digitale kerstboom",
+  "short_name": "Kerstontbijt",
+  "description": "Kies per kind wat er meegaat naar het kerstontbijt.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#3b0b12",
+  "theme_color": "#3b0b12",
+  "lang": "nl",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
