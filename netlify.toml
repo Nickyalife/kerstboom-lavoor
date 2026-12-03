@@ -1,6 +1,5 @@
 # Netlify-configuratie voor de digitale kerstboom.
-# Stel bij het aanmaken van de site "Base directory" in op: kerstboom
-# en zet de omgevingsvariabele ADMIN_PASSWORD (Site configuration > Environment variables).
+# Zet de omgevingsvariabele ADMIN_PASSWORD (Site configuration > Environment variables).
 
 [build]
   publish = "public"

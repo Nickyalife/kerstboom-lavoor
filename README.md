@@ -33,7 +33,7 @@ kleurt de bal.
 ## Online zetten (Netlify)
 
 1. Netlify → *Add new site* → *Import from Git* → kies deze repository.
-2. **Base directory:** `kerstboom` (de rest leest Netlify uit `kerstboom/netlify.toml`).
+2. Laat *Base directory* leeg; de instellingen staan in `netlify.toml`.
 3. *Site configuration → Environment variables*: zet **`ADMIN_PASSWORD`** op een sterk wachtwoord.
 4. Deploy. Ga naar `/beheer`, log in, maak de groepen aan (of klik *Maak groep 1 t/m 8 aan*)
    en geef elke groepsbeheerder de beheercode en de link `/<groep>/beheer`.
@@ -44,17 +44,16 @@ database nodig). De API draait als Netlify Function op `/api/*`.
 ## Lokaal draaien
 
 ```bash
-cd kerstboom
 npm install
 ADMIN_PASSWORD=geheim npm run dev   # http://localhost:8888
 ```
 
-Lokaal worden de gegevens bewaard in `kerstboom/.data/store.json`.
+Lokaal worden de gegevens bewaard in `.data/store.json`.
 
 ## Opbouw
 
 ```
-kerstboom/
+.
 ├─ public/              # frontend (HTML/CSS/JS, geen build)
 ├─ lib/core.mjs         # API-logica, rollen en validatie
 ├─ netlify/functions/   # Netlify Function → Netlify Blobs
