@@ -1,7 +1,8 @@
 // Digitale kerstboom – frontend (vanilla JS, geen build nodig).
-// Routes:  /            startpagina: kies je groep
-//          /<groep>     de kerstboom van die groep
-//          /beheer      schoolbeheer (alleen admin)
+// Routes:  /                 startpagina: kies je groep
+//          /<groep>          de kerstboom van die groep (deelbare link voor ouders)
+//          /<groep>/beheer   groepsbeheer (beheercode van de groep, of admin)
+//          /beheer           schoolbeheer (admin)
 
 const $app = document.getElementById('app');
 const PALETTE = [
@@ -10,11 +11,42 @@ const PALETTE = [
 ];
 const LIGHTS = ['#ff5a5a', '#ffd34d', '#6fe37a', '#5ab8ff', '#ff8af0', '#ffffff'];
 
-const state = { token: localStorage.getItem('kb_token'), me: null, cls: null, poll: null, sheetOpen: false };
+// Uitleg bij de instelbare teksten van een groep (zelfde sleutels als CLASS_TEXTS op de server).
+const TEXT_FIELDS = [
+  ['title', 'Titel van de kerstboom', 'Leeg = "{evenement} {groep}"'],
+  ['intro', 'Tekst voor de ouders', ''],
+  ['itemSingular', 'Woord voor één activiteit', 'Bijv. hapje, taak, activiteit'],
+  ['itemPlural', 'Woord voor meerdere', 'Bijv. hapjes, taken, activiteiten'],
+  ['question', 'Vraag bij het kiezen', '{naam} wordt de naam van het kind'],
+  ['listTitle', 'Kop boven de lijst', ''],
+  ['customLabel', 'Knop voor zelf invullen', ''],
+  ['customPlaceholder', 'Voorbeeldtekst bij zelf invullen', ''],
+  ['doneMessage', 'Melding na kiezen', '{naam} wordt de naam van het kind'],
+];
+const SETTING_FIELDS = [
+  ['eventName', 'Naam van het evenement', 'Bijv. Kerstontbijt, Kerstdiner, Paasontbijt'],
+  ['schoolName', 'Naam van de school', ''],
+  ['homeIntro', 'Tekst op de startpagina', ''],
+];
+
+const state = { token: localStorage.getItem('kb_token'), me: null, cls: null, settings: null, poll: null };
 
 // ---------------- hulpjes ----------------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const uid = () => Math.random().toString(36).slice(2, 10);
+const fill = (tpl, naam) => String(tpl || '').replaceAll('{naam}', naam);
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const classUrl = (id) => `${location.origin}/${encodeURIComponent(id)}`;
+const titleOf = (cls) => cls.title || `${state.settings?.eventName || 'Kerstontbijt'} ${cls.name.toLowerCase().startsWith('groep') ? cls.name.toLowerCase() : cls.name}`;
+
+// Bewerksleutels: alleen het toestel dat een keuze maakte, mag die zelf nog wijzigen.
+const keys = JSON.parse(localStorage.getItem('kb_keys') || '{}');
+const keyFor = (classId, childId) => keys[`${classId}/${childId}`];
+function saveKey(classId, childId, key) {
+  if (key) keys[`${classId}/${childId}`] = key;
+  else delete keys[`${classId}/${childId}`];
+  localStorage.setItem('kb_keys', JSON.stringify(keys));
+}
 
 async function api(path, opts = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -35,7 +67,29 @@ function toast(msg, isErr = false) {
   t.className = `toast${isErr ? ' err' : ''}`;
   t.textContent = msg;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), isErr ? 4500 : 2600);
+  setTimeout(() => t.remove(), isErr ? 5000 : 2600);
+}
+
+async function copyText(text, msg = 'Gekopieerd 📋') {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(msg);
+  } catch {
+    prompt('Kopieer deze tekst:', text);
+  }
+}
+
+async function shareLink(cls) {
+  const url = classUrl(cls.id);
+  const text = `🎄 ${titleOf(cls)}: kies hier wat je kind meeneemt!`;
+  if (navigator.share) {
+    try {
+      return await navigator.share({ title: titleOf(cls), text, url });
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  copyText(`${text}\n${url}`, 'Link gekopieerd! Plak hem in de groepsapp.');
 }
 
 function setToken(token) {
@@ -59,6 +113,7 @@ const isAdmin = () => state.me?.role === 'admin';
 const canManage = (classId) => isAdmin() || (state.me?.role === 'teacher' && state.me.classId === classId);
 
 function go(path) {
+  if (window.onbeforeunload?.() && !confirm('Je hebt niet-opgeslagen wijzigingen. Toch weggaan?')) return;
   history.pushState(null, '', path);
   router();
 }
@@ -87,23 +142,27 @@ window.addEventListener('popstate', router);
 
 // ---------------- router ----------------
 async function router() {
+  window.onbeforeunload = null;
   clearInterval(state.poll);
   closeSheet();
-  const path = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
+  const parts = decodeURIComponent(location.pathname).split('/').filter(Boolean);
   $app.innerHTML = '<div class="spinner">🎄</div>';
-  await loadMe();
-  if (!path) return renderHome();
-  if (path === 'beheer') return renderAdmin();
-  return renderClass(path);
+  window.scrollTo(0, 0);
+  const [, settings] = await Promise.all([loadMe(), api('settings').catch(() => ({}))]);
+  state.settings = settings;
+  if (!parts.length) return renderHome();
+  if (parts[0] === 'beheer') return renderAdmin();
+  if (parts[1] === 'beheer') return renderClassAdmin(parts[0]);
+  return renderClass(parts[0]);
 }
 
 // ---------------- startpagina ----------------
 async function renderHome() {
-  document.title = 'Kerstontbijt – kies je groep';
+  const s = state.settings;
+  document.title = `${s.eventName || 'Kerstontbijt'} – kies je groep`;
   let classes = [];
-  let settings = {};
   try {
-    [classes, settings] = await Promise.all([api('classes'), api('settings')]);
+    classes = await api('classes');
   } catch (e) {
     $app.innerHTML = `<div class="card"><div class="notice err">${esc(e.message)}</div></div>`;
     return;
@@ -114,7 +173,7 @@ async function renderHome() {
       return `<a class="class-tile" href="/${encodeURIComponent(c.id)}" data-link>
         <span class="ball">${['🔴', '🟡', '🔵', '🟣', '🟢', '🟠'][i % 6]}</span>
         <b>${esc(c.name)}</b>
-        <small>${c.total ? `${c.chosen} van ${c.total} gekozen` : 'nog geen kinderen'}${c.locked ? ' · gesloten' : ''}</small>
+        <small>${c.total ? `${c.chosen} van ${c.total} gekozen` : 'nog niet ingericht'}${c.locked ? ' · gesloten' : ''}</small>
         <div class="bar"><i style="width:${pct}%"></i></div>
       </a>`;
     })
@@ -122,12 +181,12 @@ async function renderHome() {
   $app.innerHTML = `
     <div class="hero">
       <div class="big">🎄</div>
-      <h1>Kerstontbijt</h1>
-      <p>${esc(settings.schoolName || 'Onze school')}</p>
+      <h1>${esc(s.eventName || 'Kerstontbijt')}</h1>
+      ${s.schoolName ? `<p>${esc(s.schoolName)}</p>` : ''}
     </div>
     <div class="card">
       <h2>👋 Kies je groep</h2>
-      <p class="lead">Tik op de groep van je kind. Daarna zie je de kerstboom en kies je wat je kind meeneemt.</p>
+      <p class="lead">${esc(s.homeIntro)}</p>
       ${tiles ? `<div class="classes">${tiles}</div>` : `<div class="notice">Er zijn nog geen groepen aangemaakt. De beheerder van de school kan dat doen via <a href="/beheer" data-link>Beheer</a>.</div>`}
     </div>
     <footer><a href="/beheer" data-link>⚙️ Beheer</a></footer>`;
@@ -139,11 +198,11 @@ function treeRows(n) {
   const rows = [];
   let i = 0;
   for (let r = 0; i < n; r++) {
-    const cap = caps[Math.min(r, caps.length - 1)];
-    rows.push(Math.min(cap, n - i));
-    i += cap;
+    const c = caps[Math.min(r, caps.length - 1)];
+    rows.push(Math.min(c, n - i));
+    i += c;
   }
-  // Laatste rij nooit smaller dan de rij erboven: schuif kinderen door.
+  // Laatste rij nooit veel smaller dan de rij erboven: schuif kinderen door.
   while (rows.length > 1 && rows[rows.length - 1] < rows[rows.length - 2] - 1) {
     rows[rows.length - 2]--;
     rows[rows.length - 1]++;
@@ -158,7 +217,7 @@ function itemColor(cls, choice) {
 
 function treeHtml(cls) {
   const kids = cls.children;
-  if (!kids.length) return `<div class="empty">Deze boom is nog leeg. De leerkracht kan via ⚙️ de namen toevoegen.</div>`;
+  if (!kids.length) return `<div class="empty">Deze boom is nog leeg. De beheerder van de groep kan via ⚙️ de namen toevoegen.</div>`;
   const rows = treeRows(kids.length);
   const cols = Math.max(...rows);
   let k = 0;
@@ -169,7 +228,7 @@ function treeHtml(cls) {
         .map((kid) => {
           const ch = cls.choices[kid.id];
           if (!ch) {
-            return `<button class="orn" data-kid="${kid.id}" aria-label="${esc(kid.name)}: hapje kiezen"><span class="ball"><span class="nm">${esc(kid.name)}</span><span class="it">+ hapje kiezen</span></span></button>`;
+            return `<button class="orn" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(cls.itemSingular)} kiezen"><span class="ball"><span class="nm">${esc(kid.name)}</span><span class="it">+ ${esc(cls.itemSingular)} kiezen</span></span></button>`;
           }
           const [bc, bd] = itemColor(cls, ch);
           return `<button class="orn done" style="--bc:${bc};--bd:${bd}" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(ch.label)}"><span class="ball"><span class="nm">${esc(kid.name)}</span><span class="it">${esc(ch.label)}</span></span></button>`;
@@ -177,8 +236,7 @@ function treeHtml(cls) {
         .join('');
       const w = `calc(var(--o) * ${count + 0.9} + ${8 * (count - 1)}px)`;
       const tw = r === 0 ? '0%' : '20%';
-      const nLights = count * 2 + 1;
-      const lights = Array.from({ length: nLights }, (_, i) => `<i style="--c:${LIGHTS[(i + r) % LIGHTS.length]};--d:${(-((i * 7 + r * 3) % 10) / 5).toFixed(1)}s"></i>`).join('');
+      const lights = Array.from({ length: count * 2 + 1 }, (_, i) => `<i style="--c:${LIGHTS[(i + r) % LIGHTS.length]};--d:${(-((i * 7 + r * 3) % 10) / 5).toFixed(1)}s"></i>`).join('');
       return `<div class="tier" style="--w:${w};--tw:${tw}"><div class="leaf"></div><div class="lights">${lights}</div>${balls}</div>`;
     })
     .join('');
@@ -188,9 +246,9 @@ function treeHtml(cls) {
       <div class="gift" style="width:74px;height:56px;background:#c8363a;--r:#f2d16b"></div>
       <div class="gift" style="width:50px;height:38px;background:#e3b94f;--r:#c8363a"></div>
       <div style="width:60px"></div>
-      <div class="gift" style="width:86px;height:46px;background:#2f63b5;--r:#fff"></div>
+      <div class="gift" style="width:86px;height:46px;background:#2f63b5;--r:#f2d16b"></div>
     </div></div>
-    <div class="legend"><span><i class="l1"></i> Nog geen hapje</span><span><i class="l2"></i> Hapje gekozen ✓</span></div>`;
+    <div class="legend"><span><i class="l1"></i> Nog geen ${esc(cls.itemSingular)}</span><span><i class="l2"></i> ${esc(cap(cls.itemSingular))} gekozen ✓</span></div>`;
 }
 
 function listHtml(cls) {
@@ -202,8 +260,8 @@ function listHtml(cls) {
     })
     .join('');
   return `<div class="card">
-    <h2>🍽️ Wie neemt wat mee?</h2>
-    <p class="lead">${esc(cls.intro || 'Kijk even wat er al komt, dan wordt het een gevarieerd ontbijt!')}</p>
+    <h2>🍽️ ${esc(cls.listTitle)}</h2>
+    <p class="lead">${esc(cls.intro)}</p>
     ${cls.locked ? '<div class="notice">🔒 De keuzes voor deze groep zijn gesloten.</div>' : ''}
     ${rows ? `<ul class="list">${rows}</ul>` : '<p class="muted">Nog geen kinderen in deze groep.</p>'}
     <div class="row-btns">
@@ -223,59 +281,38 @@ async function renderClass(id, { quiet = false } = {}) {
     return;
   }
   state.cls = cls;
-  document.title = `${cls.title || cls.name} 🎄`;
+  document.title = `${titleOf(cls)} 🎄`;
   const done = cls.children.filter((k) => cls.choices[k.id]).length;
   $app.innerHTML = `
     <a class="back" href="/" data-link>← Alle groepen</a>
     <div class="top">
       <div class="grow">
-        <h1>🎄 ${esc(cls.title || cls.name)}</h1>
-        <p>${esc(cls.name)} · ${done} van ${cls.children.length} hapjes gekozen</p>
+        <h1>🎄 ${esc(titleOf(cls))}</h1>
+        <p>${esc(cls.name)} · ${done} van ${cls.children.length} ${esc(cls.itemPlural)} gekozen</p>
       </div>
-      <button class="round" id="gear" aria-label="Beheer van deze groep">⚙️</button>
+      <a class="round" href="/${encodeURIComponent(cls.id)}/beheer" data-link aria-label="Beheer van deze groep">⚙️</a>
     </div>
     ${treeHtml(cls)}
     ${listHtml(cls)}
     <footer>Tik op een kerstbal om te kiezen wat je kind meeneemt.</footer>`;
 
   $app.querySelectorAll('.orn').forEach((b) => b.addEventListener('click', () => openChoice(b.dataset.kid)));
-  $app.querySelector('#gear').addEventListener('click', openClassAdmin);
-  $app.querySelector('#share').addEventListener('click', () => shareTree(cls));
-  $app.querySelector('#copy').addEventListener('click', () => copyList(cls));
+  $app.querySelector('#share').addEventListener('click', () => shareLink(cls));
+  $app.querySelector('#copy').addEventListener('click', () => {
+    const lines = cls.children.map((k) => `• ${k.name} – ${cls.choices[k.id]?.label || 'nog niets gekozen'}`);
+    copyText(`🎄 ${titleOf(cls)}\n\n${lines.join('\n')}`, 'Lijst gekopieerd 📋');
+  });
 
   if (!quiet) {
-    clearInterval(state.poll);
     state.poll = setInterval(() => {
-      if (!state.sheetOpen && document.visibilityState === 'visible') renderClass(id, { quiet: true });
+      if (!document.querySelector('.sheet-bg') && document.visibilityState === 'visible') renderClass(id, { quiet: true });
     }, 20000);
   }
-}
-
-async function shareTree(cls) {
-  const url = `${location.origin}/${encodeURIComponent(cls.id)}`;
-  const text = `🎄 ${cls.title || cls.name}: kies hier wat je kind meeneemt naar het kerstontbijt!`;
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: cls.title, text, url });
-      return;
-    } catch (e) {
-      if (e.name === 'AbortError') return;
-    }
-  }
-  await navigator.clipboard.writeText(`${text}\n${url}`);
-  toast('Link gekopieerd! Plak hem in de groepsapp.');
-}
-
-async function copyList(cls) {
-  const lines = cls.children.map((k) => `• ${k.name} – ${cls.choices[k.id]?.label || 'nog niets gekozen'}`);
-  await navigator.clipboard.writeText(`🎄 ${cls.title || cls.name}\n\n${lines.join('\n')}`);
-  toast('Lijst gekopieerd 📋');
 }
 
 // ---------------- sheets ----------------
 function openSheet(html) {
   closeSheet();
-  state.sheetOpen = true;
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
@@ -289,19 +326,30 @@ function openSheet(html) {
 function closeSheet() {
   document.querySelectorAll('.sheet-bg').forEach((s) => s.remove());
   document.body.style.overflow = '';
-  state.sheetOpen = false;
 }
 document.addEventListener('keydown', (e) => e.key === 'Escape' && closeSheet());
 
-// Ouder kiest een hapje voor een kind.
+// Ouder kiest een activiteit voor een kind. Een gemaakte keuze kan alleen
+// hetzelfde toestel of de groepsbeheerder nog wijzigen.
 function openChoice(kidId) {
   const cls = state.cls;
   const kid = cls.children.find((k) => k.id === kidId);
   const current = cls.choices[kidId];
-  if (cls.locked && !canManage(cls.id)) {
-    toast('De keuzes voor deze groep zijn gesloten.', true);
+  const manager = canManage(cls.id);
+  const editKey = keyFor(cls.id, kidId);
+  const head = `<div class="sheet-head"><div class="grow"><h2>${esc(kid.name)}</h2><p>${esc(fill(cls.question, kid.name))}</p></div><button class="x" data-close aria-label="Sluiten">✕</button></div>`;
+
+  if (cls.locked && !manager) {
+    openSheet(`${head}<div class="notice">🔒 De keuzes voor deze groep zijn gesloten.${current ? `<br><br>${esc(kid.name)}: <b>${esc(current.label)}</b>` : ''}</div>`);
     return;
   }
+  if (current && !manager && !editKey) {
+    openSheet(`${head}
+      <div class="opt sel" style="cursor:default"><span class="tick"></span><span class="grow">${esc(current.label)}<small>al gekozen</small></span></div>
+      <div class="notice" style="margin-top:14px">🔒 Voor ${esc(kid.name)} is al gekozen. Een keuze kan niet door iemand anders worden overschreven. Klopt het niet? Vraag de beheerder van de groep om het aan te passen.</div>`);
+    return;
+  }
+
   const takenBy = {};
   for (const k of cls.children) {
     const ch = cls.choices[k.id];
@@ -320,13 +368,13 @@ function openChoice(kidId) {
     })
     .join('');
   const custom = cls.allowCustom
-    ? `<button class="opt${selected === '__custom' ? ' sel' : ''}" data-opt="__custom"><span class="tick"></span><span class="grow">Iets anders…</span></button>
-       <input type="text" id="custom" placeholder="Bijv. zelfgebakken kerstkoekjes" maxlength="60" value="${esc(current && !current.itemId ? current.label : '')}" style="${selected === '__custom' ? '' : 'display:none'}">`
+    ? `<button class="opt${selected === '__custom' ? ' sel' : ''}" data-opt="__custom"><span class="tick"></span><span class="grow">${esc(cls.customLabel)}</span></button>
+       <input type="text" id="custom" placeholder="${esc(cls.customPlaceholder)}" maxlength="60" value="${esc(current && !current.itemId ? current.label : '')}" style="${selected === '__custom' ? '' : 'display:none'}">`
     : '';
 
-  const sheet = openSheet(`
-    <div class="sheet-head"><div class="grow"><h2>${esc(kid.name)}</h2><p>Wat neemt ${esc(kid.name)} mee?</p></div><button class="x" data-close aria-label="Sluiten">✕</button></div>
-    ${!cls.items.length && !cls.allowCustom ? '<div class="notice">De leerkracht heeft nog geen hapjes klaargezet.</div>' : ''}
+  const sheet = openSheet(`${head}
+    ${!cls.items.length && !cls.allowCustom ? `<div class="notice">De beheerder heeft nog geen ${esc(cls.itemPlural)} klaargezet.</div>` : ''}
+    ${!current && !manager ? `<p class="muted" style="margin-top:0">Let op: na opslaan kan alleen jij (op dit toestel) of de beheerder van de groep dit nog wijzigen.</p>` : ''}
     <div class="options">${opts}${custom}</div>
     <div class="savebar">
       ${current ? '<button class="btn red" id="clear">Keuze wissen</button>' : ''}
@@ -344,25 +392,32 @@ function openChoice(kidId) {
       }
     })
   );
+  const path = `classes/${encodeURIComponent(cls.id)}/choices/${kidId}`;
   sheet.querySelector('#save').addEventListener('click', async (e) => {
-    if (!selected) return toast('Kies eerst een hapje.', true);
+    if (!selected) return toast(`Kies eerst een ${cls.itemSingular}.`, true);
     const body = selected === '__custom' ? { custom: customInput.value } : { itemId: selected };
+    body.editKey = editKey;
     e.target.disabled = true;
     try {
-      await api(`classes/${encodeURIComponent(cls.id)}/choices/${kidId}`, { method: 'PUT', body });
+      const r = await api(path, { method: 'PUT', body });
+      if (r.editKey) saveKey(cls.id, kidId, r.editKey);
       closeSheet();
-      toast(`Top! ${kid.name} hangt in de boom 🎄`);
+      toast(fill(cls.doneMessage, kid.name));
       renderClass(cls.id, { quiet: true });
     } catch (err) {
       e.target.disabled = false;
       toast(err.message, true);
-      if (err.status === 409) renderClass(cls.id, { quiet: true }).then(() => openChoice(kidId));
+      if (err.status === 409) {
+        closeSheet();
+        renderClass(cls.id, { quiet: true });
+      }
     }
   });
   sheet.querySelector('#clear')?.addEventListener('click', async () => {
     if (!confirm(`Keuze van ${kid.name} wissen?`)) return;
     try {
-      await api(`classes/${encodeURIComponent(cls.id)}/choices/${kidId}`, { method: 'DELETE' });
+      await api(path, { method: 'DELETE', body: { editKey } });
+      saveKey(cls.id, kidId, null);
       closeSheet();
       renderClass(cls.id, { quiet: true });
     } catch (err) {
@@ -371,24 +426,36 @@ function openChoice(kidId) {
   });
 }
 
-// ---------------- beheer van één groep (leerkracht of admin) ----------------
-function openClassAdmin() {
-  const cls = state.cls;
+// ---------------- groepsbeheer ----------------
+async function renderClassAdmin(id) {
+  let cls;
+  try {
+    cls = await api(`classes/${encodeURIComponent(id)}`);
+  } catch (e) {
+    $app.innerHTML = `<a class="back" href="/" data-link>← Alle groepen</a><div class="card"><div class="notice err">${esc(e.message)}</div></div>`;
+    return;
+  }
+  state.cls = cls;
+  document.title = `Beheer ${cls.name}`;
+  const back = `<a class="back" href="/${encodeURIComponent(cls.id)}" data-link>← Terug naar de boom</a>`;
+
   if (!canManage(cls.id)) {
-    const sheet = openSheet(`
-      <div class="sheet-head"><span class="round">⚙️</span><div class="grow"><h2>Beheer</h2><p>Alleen voor de leerkracht van ${esc(cls.name)}</p></div><button class="x" data-close aria-label="Sluiten">✕</button></div>
-      ${cls.hasCode ? '' : '<div class="notice">Voor deze groep is nog geen beheercode ingesteld. Vraag de beheerder van de school om er een in te stellen.</div>'}
-      <p class="muted">Vul de beheercode van deze groep in.</p>
-      <form class="inline" id="login"><input type="password" id="code" placeholder="Beheercode" autocomplete="current-password"><button class="btn green">Inloggen</button></form>
-      <p class="muted" style="margin-top:18px">Beheerder van de school? <a href="/beheer" data-link>Log hier in</a>.</p>`);
-    sheet.querySelector('#code').focus();
-    sheet.querySelector('#login').addEventListener('submit', async (e) => {
+    $app.innerHTML = `${back}
+      <div class="card">
+        <h2>⚙️ Beheer ${esc(cls.name)}</h2>
+        <p class="lead">Log in met de beheercode van deze groep. Daarmee stel je de namen, ${esc(cls.itemPlural)} en teksten in.</p>
+        ${cls.hasCode ? '' : '<div class="notice">Voor deze groep is nog geen beheercode ingesteld. Vraag de beheerder van de school om er een in te stellen.</div><br>'}
+        <form class="inline" id="login"><input type="password" id="code" placeholder="Beheercode" autocomplete="current-password"><button class="btn green">Inloggen</button></form>
+        <p class="muted" style="margin-top:18px">Beheerder van de school? <a href="/beheer" data-link>Log hier in</a>.</p>
+      </div>`;
+    $app.querySelector('#code').focus();
+    $app.querySelector('#login').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        const r = await api('login', { method: 'POST', body: { classId: cls.id, code: sheet.querySelector('#code').value } });
+        const r = await api('login', { method: 'POST', body: { classId: cls.id, code: $app.querySelector('#code').value } });
         setToken(r.token);
         await loadMe();
-        openClassAdmin();
+        renderClassAdmin(id);
       } catch (err) {
         toast(err.message, true);
       }
@@ -398,25 +465,25 @@ function openClassAdmin() {
 
   // Werkkopie; pas bij "Opslaan" naar de server.
   const draft = {
-    title: cls.title,
-    intro: cls.intro,
+    name: cls.name,
     allowCustom: cls.allowCustom,
     locked: cls.locked,
     children: cls.children.map((k) => ({ ...k })),
     items: cls.items.map((i) => ({ ...i })),
   };
-  const sheet = openSheet('<div id="adm"></div>');
-  const root = sheet.querySelector('#adm');
+  for (const [k] of TEXT_FIELDS) draft[k] = cls[k];
+  let dirty = false;
 
   const moveBtns = (list, i) =>
-    `<button class="ic" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Omhoog">▲</button><button class="ic" data-down="${i}" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Omlaag">▼</button>`;
+    `<span class="moves"><button class="ic" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Omhoog">▲</button><button class="ic" data-down="${i}" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Omlaag">▼</button></span>`;
 
   function draw() {
+    const P = esc(draft.itemPlural || 'activiteiten');
     const kids = draft.children
       .map((k, i) => {
         const ch = cls.choices[k.id];
         return `<div class="edit-row" data-list="children" data-i="${i}">${moveBtns(draft.children, i)}
-          <div class="mid"><input type="text" data-field="name" value="${esc(k.name)}" maxlength="40"><small>${ch ? `🎁 ${esc(ch.label)}` : 'nog geen hapje'}</small></div>
+          <div class="mid"><input type="text" data-field="name" value="${esc(k.name)}" maxlength="40"><small>${ch ? `🎁 ${esc(ch.label)} <button class="linkbtn" data-clear="${k.id}">wissen</button>` : `nog geen ${esc(draft.itemSingular)}`}</small></div>
           <button class="ic del" data-del="${i}" aria-label="Verwijderen">🗑️</button></div>`;
       })
       .join('');
@@ -424,153 +491,190 @@ function openClassAdmin() {
       .map(
         (it, i) => `<div class="edit-row" data-list="items" data-i="${i}">${moveBtns(draft.items, i)}
           <div class="mid"><input type="text" data-field="name" value="${esc(it.name)}" maxlength="60"></div>
-          <input type="number" data-field="max" min="0" max="99" value="${it.max}" title="Hoe vaak mag dit gekozen worden? 0 = onbeperkt">
+          <input type="number" data-field="max" min="0" max="99" value="${it.max}" title="Hoe vaak mag dit gekozen worden? 0 = onbeperkt" aria-label="Maximaal aantal">
           <button class="ic del" data-del="${i}" aria-label="Verwijderen">🗑️</button></div>`
       )
       .join('');
+    const texts = TEXT_FIELDS.map(
+      ([k, label, hint]) => `<label class="field"><span>${label}</span><input type="text" data-text="${k}" value="${esc(draft[k])}" placeholder="${esc(k === 'title' ? titleOf({ ...cls, title: '' }) : '')}">${hint ? `<small>${esc(hint)}</small>` : ''}</label>`
+    ).join('');
 
-    root.innerHTML = `
-      <div class="sheet-head"><span class="round">⚙️</span><div class="grow"><h2>Beheer</h2><p>${esc(cls.name)} · ${isAdmin() ? 'ingelogd als beheerder school' : 'ingelogd als leerkracht'}</p></div><button class="x" data-close aria-label="Sluiten">✕</button></div>
+    $app.innerHTML = `${back}
+      <div class="top"><div class="grow"><h1>⚙️ Beheer ${esc(cls.name)}</h1><p>${isAdmin() ? 'Ingelogd als beheerder school' : 'Ingelogd als beheerder van deze groep'}</p></div></div>
 
-      <div class="section-title">🏷️ Titel van de kerstboom</div>
-      <input type="text" id="title" value="${esc(draft.title)}" maxlength="80">
-      <div class="section-title">💬 Tekst voor de ouders</div>
-      <input type="text" id="intro" value="${esc(draft.intro)}" maxlength="240">
-
-      <hr class="dash">
-      <div class="section-title">👧👦 Kinderen (${draft.children.length})</div>
-      ${kids || '<p class="muted">Nog geen kinderen.</p>'}
-      <form class="inline" id="addKid" style="margin-top:12px"><input type="text" id="kidName" placeholder="Naam van een kind" maxlength="40"><button class="btn green">＋</button></form>
-      <details style="margin-top:10px"><summary class="muted">Hele klassenlijst plakken</summary>
-        <textarea id="kidPaste" placeholder="Eén naam per regel"></textarea>
-        <button class="btn small" id="kidPasteBtn" style="margin-top:8px">Namen toevoegen</button></details>
-
-      <hr class="dash">
-      <div class="section-title">🥐 Hapjes (${draft.items.length})</div>
-      <p class="muted" style="margin-top:0">Het getal = hoe vaak een hapje gekozen mag worden (0 = onbeperkt).</p>
-      ${items || '<p class="muted">Nog geen hapjes. Ouders kunnen dan alleen zelf iets invullen.</p>'}
-      <form class="inline" id="addItem" style="margin-top:12px"><input type="text" id="itemName" placeholder="Bijv. Croissants" maxlength="60"><button class="btn green">＋</button></form>
-      <details style="margin-top:10px"><summary class="muted">Hele lijst plakken</summary>
-        <textarea id="itemPaste" placeholder="Eén hapje per regel. Optioneel aantal erachter, bijv.:&#10;Croissants ; 2&#10;Fruitsalade"></textarea>
-        <button class="btn small" id="itemPasteBtn" style="margin-top:8px">Hapjes toevoegen</button></details>
-
-      <hr class="dash">
-      <div class="section-title">🔧 Instellingen</div>
-      <label class="check"><input type="checkbox" id="allowCustom" ${draft.allowCustom ? 'checked' : ''}> Ouders mogen ook zelf iets invullen</label>
-      <label class="check"><input type="checkbox" id="locked" ${draft.locked ? 'checked' : ''}> Keuzes sluiten (alleen nog bekijken)</label>
-
-      <div class="section-title">🔌 Koppelingen</div>
-      ${
-        isAdmin()
-          ? '<p class="muted">Koppelingen met andere platformen stel je in via <a href="/beheer" data-link>Schoolbeheer</a>.</p>'
-          : '<div class="notice err">Dit kan niet: alleen een admin mag een API-koppeling met een platform opzetten. Neem contact op met de beheerder van de school.</div>'
-      }
-
-      <div class="row-btns">
-        <button class="btn red small" id="reset">Alle keuzes wissen</button>
-        <button class="btn small" id="logout">Uitloggen</button>
+      <div class="card">
+        <h2>🔗 Deelbare link</h2>
+        <p class="lead">Deel deze link met de ouders van ${esc(cls.name)}. Ze komen direct bij jullie kerstboom.</p>
+        <div class="linkbox">${esc(classUrl(cls.id))}</div>
+        <div class="row-btns"><button class="btn gold small" id="shareLink">📤 Delen</button><button class="btn small" id="copyLink">📋 Kopieer link</button></div>
       </div>
 
-      <div class="savebar"><button class="btn green" id="saveAll">Opslaan</button></div>`;
+      <div class="card">
+        <h2>👧👦 Kinderen (${draft.children.length})</h2>
+        ${kids || '<p class="muted">Nog geen kinderen.</p>'}
+        <form class="inline" id="addKid" style="margin-top:12px"><input type="text" id="kidName" placeholder="Naam van een kind" maxlength="40"><button class="btn green">＋</button></form>
+        <details style="margin-top:10px"><summary class="muted">Hele klassenlijst plakken</summary>
+          <textarea id="kidPaste" placeholder="Eén naam per regel"></textarea>
+          <button class="btn small" id="kidPasteBtn" style="margin-top:8px">Namen toevoegen</button></details>
+      </div>
+
+      <div class="card">
+        <h2>🥐 ${cap(P)} (${draft.items.length})</h2>
+        <p class="lead">Het getal = hoe vaak iets gekozen mag worden (0 = onbeperkt).</p>
+        ${items || `<p class="muted">Nog geen ${P}.</p>`}
+        <form class="inline" id="addItem" style="margin-top:12px"><input type="text" id="itemName" placeholder="Bijv. Croissants" maxlength="60"><button class="btn green">＋</button></form>
+        <details style="margin-top:10px"><summary class="muted">Hele lijst plakken</summary>
+          <textarea id="itemPaste" placeholder="Eén per regel. Optioneel aantal erachter, bijv.:&#10;Croissants ; 2&#10;Fruitsalade"></textarea>
+          <button class="btn small" id="itemPasteBtn" style="margin-top:8px">Toevoegen</button></details>
+        <label class="check"><input type="checkbox" id="allowCustom" ${draft.allowCustom ? 'checked' : ''}> Ouders mogen ook zelf iets invullen</label>
+        <label class="check"><input type="checkbox" id="locked" ${draft.locked ? 'checked' : ''}> Keuzes sluiten (ouders kunnen alleen nog kijken)</label>
+      </div>
+
+      <div class="card">
+        <h2>✏️ Teksten</h2>
+        <label class="field"><span>Naam van de groep</span><input type="text" id="className" value="${esc(draft.name)}" maxlength="40"><small>De link blijft hetzelfde.</small></label>
+        ${texts}
+      </div>
+
+      <div class="card">
+        <h2>🔑 Beheercode</h2>
+        <p class="lead">Wijzig de code waarmee je deze pagina opent.</p>
+        <form class="inline" id="codeForm"><input type="password" id="newCode" placeholder="Nieuwe beheercode (min. 4 tekens)" autocomplete="new-password"><button class="btn green">Wijzig</button></form>
+        <hr class="dash">
+        <div class="row-btns" style="margin-top:0">
+          <button class="btn red small" id="reset">Alle keuzes wissen</button>
+          <button class="btn small" id="logout">Uitloggen</button>
+        </div>
+      </div>
+
+      <div class="savebar page"><button class="btn green" id="saveAll">💾 Alles opslaan</button></div>`;
     bind();
   }
 
   function sync() {
-    draft.title = root.querySelector('#title').value;
-    draft.intro = root.querySelector('#intro').value;
-    draft.allowCustom = root.querySelector('#allowCustom').checked;
-    draft.locked = root.querySelector('#locked').checked;
-    root.querySelectorAll('.edit-row').forEach((row) => {
+    draft.name = $app.querySelector('#className').value;
+    draft.allowCustom = $app.querySelector('#allowCustom').checked;
+    draft.locked = $app.querySelector('#locked').checked;
+    $app.querySelectorAll('[data-text]').forEach((inp) => (draft[inp.dataset.text] = inp.value));
+    $app.querySelectorAll('.edit-row').forEach((row) => {
       const obj = draft[row.dataset.list][+row.dataset.i];
       row.querySelectorAll('[data-field]').forEach((inp) => (obj[inp.dataset.field] = inp.type === 'number' ? Math.max(0, parseInt(inp.value, 10) || 0) : inp.value));
     });
   }
 
+  const redraw = () => {
+    sync();
+    dirty = true;
+    const y = window.scrollY;
+    draw();
+    window.scrollTo(0, y);
+  };
+
   function bind() {
-    root.querySelectorAll('.edit-row').forEach((row) => {
+    $app.addEventListener('input', () => (dirty = true), { once: true });
+    $app.querySelector('#shareLink').addEventListener('click', () => shareLink({ ...cls, ...draft }));
+    $app.querySelector('#copyLink').addEventListener('click', () => copyText(classUrl(cls.id), 'Link gekopieerd 🔗'));
+    $app.querySelectorAll('.edit-row').forEach((row) => {
       const list = draft[row.dataset.list];
       const i = +row.dataset.i;
-      row.querySelector('[data-up]')?.addEventListener('click', () => { sync(); [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); });
-      row.querySelector('[data-down]')?.addEventListener('click', () => { sync(); [list[i + 1], list[i]] = [list[i], list[i + 1]]; draw(); });
+      row.querySelector('[data-up]').addEventListener('click', () => { sync(); [list[i - 1], list[i]] = [list[i], list[i - 1]]; redraw(); });
+      row.querySelector('[data-down]').addEventListener('click', () => { sync(); [list[i + 1], list[i]] = [list[i], list[i + 1]]; redraw(); });
       row.querySelector('[data-del]').addEventListener('click', () => {
         sync();
-        const name = list[i].name || 'deze regel';
         const chosen = row.dataset.list === 'children' && cls.choices[list[i].id];
-        if (chosen && !confirm(`${name} heeft al gekozen. Toch verwijderen?`)) return;
+        if (chosen && !confirm(`${list[i].name} heeft al gekozen. Toch verwijderen?`)) return;
         list.splice(i, 1);
-        draw();
+        redraw();
+      });
+      row.querySelector('[data-clear]')?.addEventListener('click', async (e) => {
+        const kidId = e.target.dataset.clear;
+        if (!confirm(`Keuze van ${list[i].name} wissen? Daarna kan er opnieuw gekozen worden.`)) return;
+        try {
+          await api(`classes/${encodeURIComponent(cls.id)}/choices/${kidId}`, { method: 'DELETE', body: {} });
+          delete cls.choices[kidId];
+          redraw();
+          toast('Keuze gewist');
+        } catch (err) { toast(err.message, true); }
       });
     });
     const addFrom = (form, input, list, make) =>
-      root.querySelector(form).addEventListener('submit', (e) => {
+      $app.querySelector(form).addEventListener('submit', (e) => {
         e.preventDefault();
-        sync();
-        const v = root.querySelector(input).value.trim();
+        const v = $app.querySelector(input).value.trim();
         if (!v) return;
+        sync();
         list.push(make(v));
-        draw();
-        root.querySelector(input).focus();
+        redraw();
+        $app.querySelector(input).focus();
       });
     addFrom('#addKid', '#kidName', draft.children, (name) => ({ id: uid(), name }));
     addFrom('#addItem', '#itemName', draft.items, (name) => ({ id: uid(), name, max: 1 }));
-    root.querySelector('#kidPasteBtn').addEventListener('click', () => {
+    $app.querySelector('#kidPasteBtn').addEventListener('click', () => {
       sync();
-      root.querySelector('#kidPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((name) => draft.children.push({ id: uid(), name }));
-      draw();
+      $app.querySelector('#kidPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((name) => draft.children.push({ id: uid(), name }));
+      redraw();
     });
-    root.querySelector('#itemPasteBtn').addEventListener('click', () => {
+    $app.querySelector('#itemPasteBtn').addEventListener('click', () => {
       sync();
-      root.querySelector('#itemPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((line) => {
+      $app.querySelector('#itemPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((line) => {
         const m = line.match(/^(.*?)(?:\s*[;|\t]\s*(\d+))?$/);
         draft.items.push({ id: uid(), name: m[1].trim(), max: m[2] !== undefined ? +m[2] : 1 });
       });
-      draw();
+      redraw();
     });
-    root.querySelector('#saveAll').addEventListener('click', async (e) => {
+    $app.querySelector('#saveAll').addEventListener('click', async (e) => {
       sync();
       e.target.disabled = true;
       try {
-        await api(`classes/${encodeURIComponent(cls.id)}`, { method: 'PUT', body: draft });
-        closeSheet();
+        const saved = await api(`classes/${encodeURIComponent(cls.id)}`, { method: 'PUT', body: draft });
+        Object.assign(cls, saved);
+        redraw();
+        dirty = false;
         toast('Opgeslagen ✓');
-        renderClass(cls.id, { quiet: true });
       } catch (err) {
         e.target.disabled = false;
         toast(err.message, true);
       }
     });
-    root.querySelector('#reset').addEventListener('click', async () => {
+    $app.querySelector('#codeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api(`classes/${encodeURIComponent(cls.id)}/code`, { method: 'PUT', body: { code: $app.querySelector('#newCode').value } });
+        $app.querySelector('#newCode').value = '';
+        toast('Beheercode gewijzigd 🔑');
+      } catch (err) { toast(err.message, true); }
+    });
+    $app.querySelector('#reset').addEventListener('click', async () => {
       if (!confirm('Weet je zeker dat je ALLE keuzes van deze groep wilt wissen?')) return;
       try {
         await api(`classes/${encodeURIComponent(cls.id)}/reset`, { method: 'POST' });
-        closeSheet();
+        cls.choices = {};
+        redraw();
         toast('Alle keuzes gewist');
-        renderClass(cls.id, { quiet: true });
-      } catch (err) {
-        toast(err.message, true);
-      }
+      } catch (err) { toast(err.message, true); }
     });
-    root.querySelector('#logout').addEventListener('click', () => {
+    $app.querySelector('#logout').addEventListener('click', () => {
+      if (dirty && !confirm('Je hebt niet-opgeslagen wijzigingen. Toch uitloggen?')) return;
       setToken(null);
-      state.me = { role: null };
-      closeSheet();
-      toast('Uitgelogd');
+      go(`/${encodeURIComponent(cls.id)}`);
     });
   }
 
+  window.onbeforeunload = () => (dirty ? true : undefined);
   draw();
 }
 
 // ---------------- schoolbeheer (admin) ----------------
 async function renderAdmin() {
-  document.title = 'Beheer – Kerstontbijt';
+  window.onbeforeunload = null;
+  document.title = 'Schoolbeheer';
   if (!isAdmin()) {
     const teacher = state.me?.role === 'teacher';
     $app.innerHTML = `
       <a class="back" href="/" data-link>← Alle groepen</a>
       <div class="card">
         <h2>⚙️ Schoolbeheer</h2>
-        ${teacher ? `<div class="notice">Je bent ingelogd als leerkracht. Je groep beheer je via het ⚙️-tandwiel bij <a href="/${encodeURIComponent(state.me.classId)}" data-link>de kerstboom van je groep</a>. Voor groepen, codes en koppelingen heb je het admin-wachtwoord nodig.</div><br>` : ''}
+        ${teacher ? `<div class="notice">Je bent ingelogd als beheerder van een groep. Die beheer je via <a href="/${encodeURIComponent(state.me.classId)}/beheer" data-link>het groepsbeheer</a>. Voor het aanmaken van groepen is het admin-wachtwoord nodig.</div><br>` : ''}
         <p class="lead">Log in met het admin-wachtwoord van de school.</p>
         <form class="inline" id="login"><input type="password" id="pw" placeholder="Wachtwoord" autocomplete="current-password"><button class="btn green">Inloggen</button></form>
       </div>`;
@@ -588,59 +692,67 @@ async function renderAdmin() {
     return;
   }
 
-  const [classes, settings] = await Promise.all([api('classes'), api('settings')]);
+  const classes = await api('classes');
+  const s = state.settings;
   const rows = classes
     .map(
       (c, i) => `<div class="admin-class" data-id="${esc(c.id)}">
-        <div class="grow"><b>${esc(c.name)}</b><br><small class="muted">/${esc(c.id)} · ${c.chosen}/${c.total} gekozen</small> ${c.locked ? '<span class="pill lock">gesloten</span>' : ''}</div>
+        <div class="grow"><b>${esc(c.name)}</b><br><small class="muted">/${esc(c.id)} · ${c.chosen}/${c.total} gekozen</small>
+          ${c.hasCode ? '<span class="pill ok">code ingesteld</span>' : '<span class="pill lock">geen code</span>'} ${c.locked ? '<span class="pill lock">gesloten</span>' : ''}</div>
         <button class="ic" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="Omhoog">▲</button>
         <button class="ic" data-move="1" ${i === classes.length - 1 ? 'disabled' : ''} aria-label="Omlaag">▼</button>
-        <a class="btn small gold" href="/${encodeURIComponent(c.id)}" data-link>🎄 Open</a>
-        <button class="btn small" data-code>🔑 Code</button>
-        <button class="btn small red" data-delete>🗑️</button>
+        <div class="row-btns" style="margin-top:0;width:100%">
+          <a class="btn small gold" href="/${encodeURIComponent(c.id)}/beheer" data-link>⚙️ Inrichten</a>
+          <a class="btn small" href="/${encodeURIComponent(c.id)}" data-link>🎄 Boom</a>
+          <button class="btn small" data-copy>🔗 Link</button>
+          <button class="btn small" data-code>🔑 Code</button>
+          <button class="btn small red" data-delete aria-label="Verwijderen">🗑️</button>
+        </div>
       </div>`
     )
     .join('');
+  const fields = SETTING_FIELDS.map(
+    ([k, label, hint]) => `<label class="field"><span>${label}</span><input type="text" data-setting="${k}" value="${esc(s[k])}">${hint ? `<small>${esc(hint)}</small>` : ''}</label>`
+  ).join('');
 
   $app.innerHTML = `
     <a class="back" href="/" data-link>← Alle groepen</a>
-    <div class="top"><div class="grow"><h1>⚙️ Schoolbeheer</h1><p>Ingelogd als beheerder</p></div><button class="btn small" id="logout">Uitloggen</button></div>
-
-    <div class="card">
-      <h2>🏫 School</h2>
-      <form class="inline" id="school"><input type="text" id="schoolName" placeholder="Naam van de school" value="${esc(settings.schoolName)}" maxlength="80"><button class="btn green">Opslaan</button></form>
-    </div>
+    <div class="top"><div class="grow"><h1>⚙️ Schoolbeheer</h1><p>Ingelogd als beheerder school</p></div><button class="btn small" id="logout">Uitloggen</button></div>
 
     <div class="card">
       <h2>🎄 Groepen (${classes.length})</h2>
-      <p class="lead">Elke groep heeft een eigen kerstboom en een eigen link voor de ouders. Geef de leerkracht een <b>beheercode</b>; daarmee kan die zelf namen en hapjes instellen via het ⚙️-tandwiel bij de boom.</p>
+      <p class="lead">Elke groep heeft een eigen kerstboom, een eigen <b>deelbare link</b> en een eigen <b>beheercode</b>. Met die code kan de beheerder van de groep (bijv. leerkracht of klassenouder) alles van die groep instellen: namen, activiteiten en teksten.</p>
       ${rows || '<p class="muted">Nog geen groepen.</p>'}
       <h3>Nieuwe groep</h3>
-      <form id="newClass" class="inline"><input type="text" id="newName" placeholder="Bijv. Groep 4b" maxlength="40"><button class="btn green">Toevoegen</button></form>
+      <form id="newClass">
+        <input type="text" id="newName" placeholder="Naam, bijv. Groep 4b" maxlength="40">
+        <div class="inline" style="margin-top:8px"><input type="text" id="newCode" placeholder="Beheercode (optioneel, min. 4 tekens)"><button class="btn green">Toevoegen</button></div>
+      </form>
       ${classes.length ? '' : '<div class="row-btns"><button class="btn gold small" id="quick">⚡ Maak groep 1 t/m 8 aan</button></div>'}
     </div>
 
-    <div class="card" id="koppelingen">
-      <h2>🔌 Koppelingen</h2>
-      <p class="lead">Stuur elke keuze automatisch door naar een ander platform (bijv. Zapier, Make, Power Automate of het eigen schoolsysteem) via een webhook. Alleen een admin kan dit instellen.</p>
-      <form id="hook" class="inline"><input type="url" id="hookUrl" placeholder="https://…" value="${esc(settings.webhookUrl)}"><button class="btn green">Opslaan</button></form>
-      <div class="row-btns"><button class="btn small" id="testHook" ${settings.webhookUrl ? '' : 'disabled'}>Test versturen</button></div>
+    <div class="card">
+      <h2>🏫 Startpagina</h2>
+      ${fields}
+      <div class="row-btns"><button class="btn green" id="saveSettings">Opslaan</button></div>
     </div>`;
 
   $app.querySelector('#logout').addEventListener('click', () => { setToken(null); go('/'); });
-  $app.querySelector('#school').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  $app.querySelector('#saveSettings').addEventListener('click', async () => {
+    const body = {};
+    $app.querySelectorAll('[data-setting]').forEach((i) => (body[i.dataset.setting] = i.value));
     try {
-      await api('settings', { method: 'PUT', body: { schoolName: $app.querySelector('#schoolName').value } });
+      state.settings = await api('settings', { method: 'PUT', body });
       toast('Opgeslagen ✓');
     } catch (err) { toast(err.message, true); }
   });
   $app.querySelector('#newClass').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $app.querySelector('#newName').value.trim();
-    if (!name) return;
+    const code = $app.querySelector('#newCode').value.trim();
+    if (!name) return toast('Geef de groep een naam.', true);
     try {
-      await api('classes', { method: 'POST', body: { name } });
+      await api('classes', { method: 'POST', body: { name, code: code || undefined } });
       toast(`${name} aangemaakt`);
       renderAdmin();
     } catch (err) { toast(err.message, true); }
@@ -653,16 +765,18 @@ async function renderAdmin() {
   $app.querySelectorAll('.admin-class').forEach((row) => {
     const id = row.dataset.id;
     const c = classes.find((x) => x.id === id);
+    row.querySelector('[data-copy]').addEventListener('click', () => copyText(classUrl(id), `Link van ${c.name} gekopieerd 🔗`));
     row.querySelector('[data-code]').addEventListener('click', async () => {
-      const code = prompt(`Nieuwe beheercode voor ${c.name} (minimaal 4 tekens).\nLaat leeg om de code te verwijderen.`);
+      const code = prompt(`Beheercode voor ${c.name} (minimaal 4 tekens).\nLaat leeg om de code te verwijderen.`);
       if (code === null) return;
       try {
         await api(`classes/${encodeURIComponent(id)}/code`, { method: 'PUT', body: { code } });
         toast(code ? `Code voor ${c.name} ingesteld 🔑` : 'Code verwijderd');
+        renderAdmin();
       } catch (err) { toast(err.message, true); }
     });
     row.querySelector('[data-delete]').addEventListener('click', async () => {
-      if (!confirm(`${c.name} verwijderen, inclusief alle namen, hapjes en keuzes?`)) return;
+      if (!confirm(`${c.name} verwijderen, inclusief alle namen, activiteiten en keuzes?`)) return;
       try {
         await api(`classes/${encodeURIComponent(id)}`, { method: 'DELETE' });
         renderAdmin();
@@ -678,20 +792,6 @@ async function renderAdmin() {
         renderAdmin();
       })
     );
-  });
-  $app.querySelector('#hook').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('settings', { method: 'PUT', body: { webhookUrl: $app.querySelector('#hookUrl').value.trim() } });
-      toast('Koppeling opgeslagen ✓');
-      renderAdmin();
-    } catch (err) { toast(err.message, true); }
-  });
-  $app.querySelector('#testHook').addEventListener('click', async () => {
-    try {
-      const r = await api('settings/test-webhook', { method: 'POST' });
-      toast(r.ok ? 'Test verstuurd ✓' : `Platform antwoordde met status ${r.status || 'geen verbinding'}`, !r.ok);
-    } catch (err) { toast(err.message, true); }
   });
 }
 

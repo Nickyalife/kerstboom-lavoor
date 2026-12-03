@@ -6,19 +6,20 @@ kleurt de bal.
 
 ## Hoe werkt het
 
-| Wie | Wat | Hoe |
+| Wie | Wat | Waar |
 |---|---|---|
-| **Ouders** | Groep kiezen → op de bal van hun kind tikken → hapje kiezen | Geen account nodig. Link: `https://<site>/` of direct `https://<site>/groep-4` |
-| **Leerkracht** | Titel, tekst, namen en hapjes van de eigen groep instellen, keuzes sluiten of wissen | ⚙️ bij de boom + **beheercode** van de groep |
-| **Admin (school)** | Groepen aanmaken/verwijderen/sorteren, beheercodes uitdelen, schoolnaam, **koppelingen** | `https://<site>/beheer` + admin-wachtwoord |
+| **Ouders** | Groep kiezen → op de bal van hun kind tikken → activiteit kiezen | `https://<site>/` (openbare startpagina) of de deelbare groepslink `https://<site>/groep-4` |
+| **Beheerder van een groep** (leerkracht of klassenouder) | Alles van die groep: namen, activiteiten, aantallen, alle teksten, keuzes sluiten/wissen/corrigeren, eigen beheercode wijzigen | `https://<site>/groep-4/beheer` (of ⚙️ bij de boom) + beheercode van de groep |
+| **Admin (school)** | Groepen aanmaken/verwijderen/sorteren, beheercodes uitdelen, teksten van de startpagina, elke groep inrichten | `https://<site>/beheer` + admin-wachtwoord |
 
-- Per hapje stel je in hoe vaak het gekozen mag worden (bijv. croissants 2×, 0 = onbeperkt).
-  Is een hapje op, dan zien ouders wie het al heeft gekozen.
-- Optioneel mogen ouders zelf iets invullen ("Iets anders…").
-- **Koppelingen (webhook) kan alleen een admin instellen.** Leerkrachten en ouders krijgen
-  de melding dat dit niet kan; de server weigert het ook.
-- De boom ververst elke 20 seconden, zodat ouders elkaars keuzes zien.
-- Installeerbaar op telefoon ("Zet op beginscherm").
+- **Niet overschrijven:** is er voor een kind gekozen, dan kan alleen het toestel waarmee
+  gekozen is de keuze nog wijzigen. Andere ouders zien "al gekozen" en worden naar de
+  beheerder van de groep verwezen. De groepsbeheerder kan elke keuze wissen of aanpassen.
+- **Alles instelbaar per groep:** titel, tekst voor ouders, het woord voor een activiteit
+  (bijv. hapje/gerecht/taak), de keuzevraag, de kop boven de lijst, de knop en voorbeeldtekst
+  voor zelf invullen en de melding na kiezen. `{naam}` wordt de naam van het kind.
+- Per activiteit stel je in hoe vaak die gekozen mag worden (0 = onbeperkt).
+- De boom ververst elke 20 seconden en is installeerbaar op de telefoon ("Zet op beginscherm").
 
 ## Online zetten (Netlify)
 
@@ -26,7 +27,7 @@ kleurt de bal.
 2. **Base directory:** `kerstboom` (de rest leest Netlify uit `kerstboom/netlify.toml`).
 3. *Site configuration → Environment variables*: zet **`ADMIN_PASSWORD`** op een sterk wachtwoord.
 4. Deploy. Ga naar `/beheer`, log in, maak de groepen aan (of klik *Maak groep 1 t/m 8 aan*)
-   en geef elke leerkracht een beheercode.
+   en geef elke groepsbeheerder de beheercode en de link `/<groep>/beheer`.
 
 De gegevens worden opgeslagen in **Netlify Blobs** (zit standaard bij Netlify, geen
 database nodig). De API draait als Netlify Function op `/api/*`.

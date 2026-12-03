@@ -223,3 +223,15 @@ footer a { color: #e8c98a; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- beheerpagina's ---------- */
+a.round { text-decoration: none; }
+label.field { display: block; margin: 12px 0; }
+label.field > span { display: block; font-weight: 800; margin: 0 0 6px 4px; color: #5a3f22; }
+label.field > small { display: block; color: var(--muted); margin: 4px 0 0 4px; }
+.linkbox { background: #fff; border: 2.5px dashed var(--gold); border-radius: 14px; padding: 12px 14px; font-weight: 800; color: var(--red); word-break: break-all; user-select: all; }
+.linkbtn { border: 0; background: none; padding: 0 0 0 6px; color: #c8363a; text-decoration: underline; font-size: inherit; font-weight: 700; }
+.savebar.page { position: sticky; bottom: 0; background: linear-gradient(transparent, var(--bg2) 40%); padding: 20px 0 calc(12px + env(safe-area-inset-bottom)); z-index: 5; }
+.moves { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.moves .ic { width: 34px; height: 24px; border-radius: 8px; font-size: .75rem; }
+.edit-row input[type=number] { width: 58px; }
