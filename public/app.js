@@ -48,14 +48,27 @@ function saveKey(classId, childId, key) {
   localStorage.setItem('kb_keys', JSON.stringify(keys));
 }
 
+// Toegangstokens per groep (als een groep met een wachtwoord is afgeschermd).
+const access = JSON.parse(localStorage.getItem('kb_access') || '{}');
+function saveAccess(classId, token) {
+  if (token) access[classId] = token;
+  else delete access[classId];
+  localStorage.setItem('kb_access', JSON.stringify(access));
+}
+
 async function api(path, opts = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
+  const m = path.match(/^classes\/([^/?]+)/);
+  const classId = m && decodeURIComponent(m[1]);
+  if (classId && access[classId]) headers['x-access-token'] = access[classId];
   const res = await fetch(`/api/${path}`, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `Er ging iets mis (${res.status}).`);
     err.status = res.status;
+    err.data = data;
+    if (data.needsAccess && classId) saveAccess(classId, null); // verlopen of wachtwoord gewijzigd
     throw err;
   }
   return data;
@@ -183,7 +196,7 @@ async function renderHome() {
     .map((c, i) => {
       const pct = c.total ? Math.round((c.chosen / c.total) * 100) : 0;
       return `<a class="class-tile" href="/${encodeURIComponent(c.id)}" data-link>
-        <span class="ball">${['🔴', '🟡', '🔵', '🟣', '🟢', '🟠'][i % 6]}</span>
+        <span class="ball">${c.protected ? '🔒' : ['🔴', '🟡', '🔵', '🟣', '🟢', '🟠'][i % 6]}</span>
         <b>${esc(c.name)}</b>
         <small>${c.total ? `${c.chosen} van ${c.total} gekozen` : 'nog niet ingericht'}${c.locked ? ' · gesloten' : ''}</small>
         <div class="bar"><i style="width:${pct}%"></i></div>
@@ -296,11 +309,39 @@ function listHtml(cls) {
   </div>`;
 }
 
+function renderAccessForm(id, name, then) {
+  document.title = `${name} 🔒`;
+  $app.innerHTML = `
+    <a class="back" href="/" data-link>← Alle groepen</a>
+    <div class="card">
+      <h2>🔒 ${esc(name)}</h2>
+      <p class="lead">Deze kerstboom is afgeschermd. Vul het wachtwoord in dat je van school of de leerkracht hebt gekregen.</p>
+      <form class="inline" id="accessForm"><input type="password" id="accessPw" placeholder="Wachtwoord" autocomplete="current-password"><button class="btn green">Openen</button></form>
+      <p class="muted" style="margin-top:16px">Beheerder van deze groep? <a href="/${encodeURIComponent(id)}/beheer" data-link>Log hier in</a>.</p>
+    </div>`;
+  $app.querySelector('#accessPw').focus();
+  $app.querySelector('#accessForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('login', { method: 'POST', body: { classId: id, access: $app.querySelector('#accessPw').value } });
+      saveAccess(id, r.token);
+      then();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+}
+
 async function renderClass(id, { quiet = false } = {}) {
   let cls;
   try {
     cls = await api(`classes/${encodeURIComponent(id)}`);
   } catch (e) {
+    if (e.data?.needsAccess) {
+      clearInterval(state.poll);
+      closeSheet();
+      return renderAccessForm(id, e.data.name, () => renderClass(id));
+    }
     if (quiet) return;
     $app.innerHTML = `<a class="back" href="/" data-link>← Alle groepen</a><div class="card"><div class="notice err">${esc(e.message)}</div></div>`;
     return;
@@ -484,9 +525,14 @@ async function renderClassAdmin(id) {
   try {
     cls = await api(`classes/${encodeURIComponent(id)}`);
   } catch (e) {
-    $app.innerHTML = `<a class="back" href="/" data-link>← Alle groepen</a><div class="card"><div class="notice err">${esc(e.message)}</div></div>`;
-    return;
+    if (e.data?.needsAccess) {
+      cls = { id, name: e.data.name, hasCode: e.data.hasCode, itemPlural: 'activiteiten' };
+    } else {
+      $app.innerHTML = `<a class="back" href="/" data-link>← Alle groepen</a><div class="card"><div class="notice err">${esc(e.message)}</div></div>`;
+      return;
+    }
   }
+  if (!cls.children && canManage(id)) return renderClassAdmin(id);
   state.cls = cls;
   document.title = `Beheer ${cls.name}`;
   const back = `<a class="back" href="/${encodeURIComponent(cls.id)}" data-link>← Terug naar de boom</a>`;
@@ -599,6 +645,15 @@ async function renderClassAdmin(id) {
       </div>
 
       <div class="card">
+        <h2>🔒 Toegang tot de pagina</h2>
+        <p class="lead">${cls.protected
+          ? 'De boom van deze groep is <b>afgeschermd</b>. Ouders vullen eenmalig het wachtwoord in (het toestel onthoudt het 60 dagen). Deel het wachtwoord samen met de link.'
+          : 'De boom is nu <b>open</b> voor iedereen met de link. Stel een wachtwoord in om de pagina af te schermen.'}</p>
+        <form class="inline" id="accessSet"><input type="text" id="accessNew" placeholder="${cls.protected ? 'Nieuw wachtwoord' : 'Wachtwoord (min. 4 tekens)'}" autocomplete="off"><button class="btn green">${cls.protected ? 'Wijzig' : 'Instellen'}</button></form>
+        ${cls.protected ? '<p class="muted" style="margin:8px 0 0">Na wijzigen moeten ouders het nieuwe wachtwoord invullen.</p><div class="row-btns"><button class="btn small red" id="accessOff">🔓 Afscherming uitzetten</button></div>' : ''}
+      </div>
+
+      <div class="card">
         <h2>🔑 Beheercode</h2>
         <p class="lead">Wijzig de code waarmee je deze pagina opent.</p>
         <form class="inline" id="codeForm"><input type="password" id="newCode" placeholder="Nieuwe beheercode (min. 4 tekens)" autocomplete="new-password"><button class="btn green">Wijzig</button></form>
@@ -699,6 +754,23 @@ async function renderClassAdmin(id) {
         toast(err.message, true);
       }
     });
+    const setAccess = async (password) => {
+      try {
+        const r = await api(`classes/${encodeURIComponent(cls.id)}/access`, { method: 'PUT', body: { password } });
+        cls.protected = r.protected;
+        toast(r.protected ? 'Pagina afgeschermd met wachtwoord 🔒' : 'Afscherming uitgezet 🔓');
+        redraw();
+      } catch (err) { toast(err.message, true); }
+    };
+    $app.querySelector('#accessSet').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pw = $app.querySelector('#accessNew').value.trim();
+      if (!pw) return toast('Vul een wachtwoord in.', true);
+      setAccess(pw);
+    });
+    $app.querySelector('#accessOff')?.addEventListener('click', () => {
+      if (confirm('Afscherming uitzetten? Dan kan iedereen met de link de boom zien.')) setAccess('');
+    });
     $app.querySelector('#codeForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -761,7 +833,7 @@ async function renderAdmin() {
     .map(
       (c, i) => `<div class="admin-class" data-id="${esc(c.id)}">
         <div class="grow"><b>${esc(c.name)}</b><br><small class="muted">/${esc(c.id)} · ${c.chosen}/${c.total} gekozen</small>
-          ${c.hasCode ? '<span class="pill ok">code ingesteld</span>' : '<span class="pill lock">geen code</span>'} ${c.locked ? '<span class="pill lock">gesloten</span>' : ''}</div>
+          ${c.hasCode ? '<span class="pill ok">code ingesteld</span>' : '<span class="pill lock">geen code</span>'} ${c.locked ? '<span class="pill lock">gesloten</span>' : ''} ${c.protected ? '<span class="pill">🔒 wachtwoord</span>' : ''}</div>
         <button class="ic" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="Omhoog">▲</button>
         <button class="ic" data-move="1" ${i === classes.length - 1 ? 'disabled' : ''} aria-label="Omlaag">▼</button>
         <div class="row-btns" style="margin-top:0;width:100%">

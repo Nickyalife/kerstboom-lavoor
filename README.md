@@ -23,6 +23,9 @@ kleurt de bal.
   - *Vaste lijst*: ouders kiezen uit activiteiten die de beheerder klaarzet; per activiteit
     stel je in hoe vaak die gekozen mag worden (0 = onbeperkt).
   - *Combinatie*: kiezen uit de lijst óf zelf iets invullen.
+- **Toegangswachtwoord per groep (optioneel):** de groepsbeheerder of admin kan de boom van een groep
+  afschermen. Ouders vullen het wachtwoord eenmalig in; het toestel onthoudt het 60 dagen. Na wijzigen
+  van het wachtwoord moeten ouders het nieuwe invullen. Beheerders hebben altijd toegang.
 - **Groepsnamen zijn vrij** (bijv. *Groep 4/5* of *Groep 1/2b*). Hernoemen kan in het schoolbeheer
   (✏️ Naam) en in het groepsbeheer; de link van de groep blijft daarbij hetzelfde.
 - **Grote (combi)groepen blijven leesbaar op de telefoon:** de boom past het aantal ballen per rij
