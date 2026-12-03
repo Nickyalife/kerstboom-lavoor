@@ -125,6 +125,17 @@ document.addEventListener('click', (e) => {
   }
 });
 window.addEventListener('popstate', router);
+let lastCols = maxCols();
+window.addEventListener('resize', () => {
+  clearTimeout(state.resizeT);
+  state.resizeT = setTimeout(() => {
+    const parts = location.pathname.split('/').filter(Boolean);
+    if (maxCols() !== lastCols && parts.length === 1 && parts[0] !== 'beheer' && !document.querySelector('.sheet-bg')) {
+      lastCols = maxCols();
+      renderClass(decodeURIComponent(parts[0]), { quiet: true });
+    }
+  }, 250);
+});
 
 // ---------------- sneeuw ----------------
 (function snow() {
@@ -143,6 +154,7 @@ window.addEventListener('popstate', router);
 // ---------------- router ----------------
 async function router() {
   window.onbeforeunload = null;
+  state.finder = '';
   clearInterval(state.poll);
   closeSheet();
   const parts = decodeURIComponent(location.pathname).split('/').filter(Boolean);
@@ -193,12 +205,20 @@ async function renderHome() {
 }
 
 // ---------------- boom per groep ----------------
-function treeRows(n) {
-  const caps = [1, 2, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5];
+// Hoeveel ballen passen leesbaar naast elkaar? Op een telefoon 4, op een tablet/laptop meer.
+function maxCols() {
+  const w = Math.min(window.innerWidth, 640) - 36;
+  return Math.max(3, Math.min(6, Math.floor(w / 86)));
+}
+
+// Rijen van de boom: eerst een punt (1, 2, 3, …), daarna afwisselend breed/smal,
+// zodat ook een grote (combi)groep een nette, leesbare boom blijft.
+function treeRows(n, max = maxCols()) {
+  const ramp = [1, 2, 3, 3, 4, 4, 5, 5, 6].filter((c) => c <= max);
   const rows = [];
   let i = 0;
   for (let r = 0; i < n; r++) {
-    const c = caps[Math.min(r, caps.length - 1)];
+    const c = r < ramp.length ? ramp[r] : (r - ramp.length) % 2 ? max : max - 1;
     rows.push(Math.min(c, n - i));
     i += c;
   }
@@ -219,7 +239,7 @@ function treeHtml(cls) {
   const kids = cls.children;
   if (!kids.length) return `<div class="empty">Deze boom is nog leeg. De beheerder van de groep kan via ⚙️ de namen toevoegen.</div>`;
   const rows = treeRows(kids.length);
-  const cols = Math.max(...rows);
+  const cols = Math.max(3, ...rows);
   let k = 0;
   const tiers = rows
     .map((count, r) => {
@@ -227,11 +247,16 @@ function treeHtml(cls) {
         .slice(k, (k += count))
         .map((kid) => {
           const ch = cls.choices[kid.id];
+          // Lange namen kleiner zetten, zodat ze heel in de bal passen.
+          const longest = Math.max(...kid.name.split(/[\s-]/).map((w) => w.length));
+          const nf = longest <= 6 ? 0.19 : longest <= 8 ? 0.16 : longest <= 10 ? 0.135 : 0.11;
+          const nmin = longest <= 9 ? 12 : 10;
+          const nm = `<span class="nm" style="--nf:${nf};--nmin:${nmin}px">${esc(kid.name)}</span>`;
           if (!ch) {
-            return `<button class="orn" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(cls.itemSingular)} kiezen"><span class="ball"><span class="nm">${esc(kid.name)}</span><span class="it">+ ${esc(cls.itemSingular)} kiezen</span></span></button>`;
+            return `<button class="orn" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(cls.itemSingular)} kiezen"><span class="ball">${nm}<span class="it">+ ${esc(cls.itemSingular)} kiezen</span></span></button>`;
           }
           const [bc, bd] = itemColor(cls, ch);
-          return `<button class="orn done" style="--bc:${bc};--bd:${bd}" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(ch.label)}"><span class="ball"><span class="nm">${esc(kid.name)}</span><span class="it">${esc(ch.label)}</span></span></button>`;
+          return `<button class="orn done" style="--bc:${bc};--bd:${bd}" data-kid="${kid.id}" aria-label="${esc(kid.name)}: ${esc(ch.label)}"><span class="ball">${nm}<span class="it">${esc(ch.label)}</span></span></button>`;
         })
         .join('');
       const w = `calc(var(--o) * ${count + 0.9} + ${8 * (count - 1)}px)`;
@@ -292,11 +317,31 @@ async function renderClass(id, { quiet = false } = {}) {
       </div>
       <a class="round" href="/${encodeURIComponent(cls.id)}/beheer" data-link aria-label="Beheer van deze groep">⚙️</a>
     </div>
+    ${cls.children.length > 12 ? `<div class="finder"><input type="search" id="finder" placeholder="🔎 Zoek de naam van je kind" autocomplete="off" enterkeyhint="search"></div>` : ''}
     ${treeHtml(cls)}
     ${listHtml(cls)}
     <footer>Tik op een kerstbal om te kiezen wat je kind meeneemt.</footer>`;
 
   $app.querySelectorAll('.orn').forEach((b) => b.addEventListener('click', () => openChoice(b.dataset.kid)));
+  const finder = $app.querySelector('#finder');
+  if (finder) {
+    if (state.finder) finder.value = state.finder;
+    const apply = (scroll) => {
+      const q = finder.value.trim().toLowerCase();
+      state.finder = finder.value;
+      const balls = [...$app.querySelectorAll('.orn')];
+      const hits = balls.filter((b) => q && cls.children.find((k) => k.id === b.dataset.kid).name.toLowerCase().includes(q));
+      balls.forEach((b) => {
+        b.classList.toggle('dim', !!q && !hits.includes(b));
+        b.classList.toggle('hit', hits.includes(b));
+      });
+      if (scroll && hits.length) hits[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    finder.addEventListener('input', () => apply(false));
+    finder.addEventListener('keydown', (e) => e.key === 'Enter' && (finder.blur(), apply(true)));
+    finder.addEventListener('change', () => apply(true));
+    apply(false);
+  }
   $app.querySelector('#share').addEventListener('click', () => shareLink(cls));
   $app.querySelector('#copy').addEventListener('click', () => {
     const lines = cls.children.map((k) => `• ${k.name} – ${cls.choices[k.id]?.label || 'nog niets gekozen'}`);
@@ -722,6 +767,7 @@ async function renderAdmin() {
         <div class="row-btns" style="margin-top:0;width:100%">
           <a class="btn small gold" href="/${encodeURIComponent(c.id)}/beheer" data-link>⚙️ Inrichten</a>
           <a class="btn small" href="/${encodeURIComponent(c.id)}" data-link>🎄 Boom</a>
+          <button class="btn small" data-rename>✏️ Naam</button>
           <button class="btn small" data-copy>🔗 Link</button>
           <button class="btn small" data-code>🔑 Code</button>
           <button class="btn small red" data-delete aria-label="Verwijderen">🗑️</button>
@@ -743,7 +789,7 @@ async function renderAdmin() {
       ${rows || '<p class="muted">Nog geen groepen.</p>'}
       <h3>Nieuwe groep</h3>
       <form id="newClass">
-        <input type="text" id="newName" placeholder="Naam, bijv. Groep 4b" maxlength="40">
+        <input type="text" id="newName" placeholder="Naam, bijv. Groep 4/5 of Groep 1/2b" maxlength="40">
         <div class="inline" style="margin-top:8px"><input type="text" id="newCode" placeholder="Beheercode (optioneel, min. 4 tekens)"><button class="btn green">Toevoegen</button></div>
       </form>
       ${classes.length ? '' : '<div class="row-btns"><button class="btn gold small" id="quick">⚡ Maak groep 1 t/m 8 aan</button></div>'}
@@ -783,6 +829,15 @@ async function renderAdmin() {
   $app.querySelectorAll('.admin-class').forEach((row) => {
     const id = row.dataset.id;
     const c = classes.find((x) => x.id === id);
+    row.querySelector('[data-rename]').addEventListener('click', async () => {
+      const name = prompt('Nieuwe naam voor deze groep (bijv. Groep 4/5 of Groep 1/2b).\nDe link blijft hetzelfde.', c.name);
+      if (!name || !name.trim() || name.trim() === c.name) return;
+      try {
+        await api(`classes/${encodeURIComponent(id)}`, { method: 'PUT', body: { name } });
+        toast('Naam gewijzigd ✓');
+        renderAdmin();
+      } catch (err) { toast(err.message, true); }
+    });
     row.querySelector('[data-copy]').addEventListener('click', () => copyText(classUrl(id), `Link van ${c.name} gekopieerd 🔗`));
     row.querySelector('[data-code]').addEventListener('click', async () => {
       const code = prompt(`Beheercode voor ${c.name} (minimaal 4 tekens).\nLaat leeg om de code te verwijderen.`);

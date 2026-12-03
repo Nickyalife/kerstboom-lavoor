@@ -76,7 +76,7 @@ hr.dash { border: 0; border-top: 2px dashed var(--line); margin: 18px 0; }
 .btn:active:not(:disabled) { transform: translateY(2px); }
 .row-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 
-input[type=text], input[type=password], input[type=number], input[type=url], textarea {
+input[type=text], input[type=password], input[type=number], input[type=url], input[type=search], textarea {
   width: 100%; border: 2.5px solid var(--line); border-radius: 14px; padding: 11px 14px; background: #fff;
   font-size: 1rem; outline: none;
 }
@@ -98,16 +98,16 @@ label.check input { width: 22px; height: 22px; accent-color: var(--green); }
   border-radius: 20px; padding: 16px 14px; box-shadow: 0 6px 16px #0004; position: relative; overflow: hidden;
 }
 .class-tile .ball { font-size: 1.8rem; }
-.class-tile b { display: block; color: var(--red); font-size: 1.25rem; font-weight: 900; margin-top: 4px; }
+.class-tile b { display: block; overflow-wrap: anywhere; color: var(--red); font-size: 1.25rem; font-weight: 900; margin-top: 4px; }
 .class-tile small { color: var(--muted); font-weight: 700; }
 .bar { height: 8px; background: var(--soft); border-radius: 9px; margin-top: 10px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--red-b), var(--gold)); border-radius: 9px; }
 
 /* ---------- de boom ---------- */
-.tree-wrap { position: relative; padding: 46px 0 0; }
+.tree-wrap { position: relative; padding: 46px 0 0; overflow-x: clip; }
 .star { position: absolute; top: 0; left: 50%; transform: translateX(-50%); font-size: 2.6rem; z-index: 3; filter: drop-shadow(0 0 10px #ffd86b); animation: glow 2.4s ease-in-out infinite; }
 @keyframes glow { 50% { filter: drop-shadow(0 0 22px #ffe9a8); } }
-.tree { position: relative; --cols: 4; --o: min(118px, calc((min(100vw, 640px) - 40px) / var(--cols) - 10px)); }
+.tree { position: relative; --cols: 4; --o: min(118px, calc((min(100vw, 640px) - 36px) / var(--cols) - 8px)); }
 .tier { position: relative; display: flex; justify-content: center; gap: 8px; padding: 10px 0 14px; margin-top: -24px; }
 .tier:first-child { margin-top: 0; }
 .tier .leaf {
@@ -143,8 +143,16 @@ label.check input { width: 22px; height: 22px; accent-color: var(--green); }
   text-align: center; overflow: hidden; transition: transform .15s;
 }
 .orn:hover .ball { transform: scale(1.04) rotate(-2deg); }
-.orn .nm { font-weight: 900; color: var(--red); font-size: calc(var(--o) * .18); line-height: 1.05; max-width: 100%; overflow-wrap: anywhere; }
-.orn .it { color: #8a6c3f; font-size: calc(var(--o) * .12); line-height: 1.15; margin-top: 3px; max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
+.orn .nm { font-weight: 900; color: var(--red); font-size: clamp(var(--nmin, 12px), calc(var(--o) * var(--nf, .18)), 21px); letter-spacing: -.01em; line-height: 1.05; max-width: 100%; overflow-wrap: break-word; word-break: normal;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.orn .it { color: #8a6c3f; font-size: clamp(11px, calc(var(--o) * .13), 15px); line-height: 1.12; margin-top: 3px; max-width: 100%; overflow-wrap: anywhere; hyphens: auto;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.orn .ball { padding: 8% 3%; }
+.orn .nm, .orn .it { width: 100%; flex: none; }
+.orn.dim { opacity: .3; filter: grayscale(.6); }
+.orn.hit .ball { box-shadow: 0 0 0 4px #fff, 0 0 26px 8px #ffe48a; }
+.finder { margin: 0 0 6px; position: sticky; top: 8px; z-index: 6; }
+.finder input { box-shadow: 0 6px 18px #0006; font-size: 16px; }
 .orn.done .ball { background: radial-gradient(circle at 35% 30%, #fff8 0%, var(--bc) 28%, var(--bd) 100%); border-color: #ffe4a1; }
 .orn.done .nm { color: #fff; text-shadow: 0 1px 2px #0005; }
 .orn.done .it { color: #fff3d6; font-weight: 700; }
@@ -237,3 +245,6 @@ label.field > small { display: block; color: var(--muted); margin: 4px 0 0 4px; 
 .edit-row input[type=number] { width: 58px; }
 label.opt.mode { position: relative; cursor: pointer; margin-bottom: 8px; }
 label.opt.mode input { position: absolute; opacity: 0; pointer-events: none; }
+
+.orn.done .it { -webkit-line-clamp: 2; }
+.finder input { -webkit-appearance: none; appearance: none; }

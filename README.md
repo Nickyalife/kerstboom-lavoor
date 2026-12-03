@@ -23,6 +23,11 @@ kleurt de bal.
   - *Vaste lijst*: ouders kiezen uit activiteiten die de beheerder klaarzet; per activiteit
     stel je in hoe vaak die gekozen mag worden (0 = onbeperkt).
   - *Combinatie*: kiezen uit de lijst óf zelf iets invullen.
+- **Groepsnamen zijn vrij** (bijv. *Groep 4/5* of *Groep 1/2b*). Hernoemen kan in het schoolbeheer
+  (✏️ Naam) en in het groepsbeheer; de link van de groep blijft daarbij hetzelfde.
+- **Grote (combi)groepen blijven leesbaar op de telefoon:** de boom past het aantal ballen per rij
+  aan de schermbreedte aan (4 op een telefoon, meer op tablet/laptop), lange namen worden kleiner
+  gezet en vanaf 13 kinderen staat er een zoekveld boven de boom om je kind snel te vinden.
 - De boom ververst elke 20 seconden en is installeerbaar op de telefoon ("Zet op beginscherm").
 
 ## Online zetten (Netlify)
