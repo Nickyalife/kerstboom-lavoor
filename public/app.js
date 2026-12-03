@@ -357,7 +357,10 @@ function openChoice(kidId) {
   }
   let selected = current?.itemId || (current ? '__custom' : null);
 
-  const opts = cls.items
+  const useList = cls.mode !== 'free';
+  const useFree = cls.mode !== 'list';
+  if (!useList) selected = '__custom';
+  const opts = (useList ? cls.items : [])
     .map((it) => {
       const who = takenBy[it.id] || [];
       const full = it.max > 0 && who.length >= it.max;
@@ -367,13 +370,15 @@ function openChoice(kidId) {
         <span class="tick"></span><span class="grow">${esc(it.name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
     })
     .join('');
-  const custom = cls.allowCustom
+  const custom = !useList
+    ? `<input type="text" id="custom" placeholder="${esc(cls.customPlaceholder)}" maxlength="60" value="${esc(current && !current.itemId ? current.label : '')}">`
+    : useFree
     ? `<button class="opt${selected === '__custom' ? ' sel' : ''}" data-opt="__custom"><span class="tick"></span><span class="grow">${esc(cls.customLabel)}</span></button>
        <input type="text" id="custom" placeholder="${esc(cls.customPlaceholder)}" maxlength="60" value="${esc(current && !current.itemId ? current.label : '')}" style="${selected === '__custom' ? '' : 'display:none'}">`
     : '';
 
   const sheet = openSheet(`${head}
-    ${!cls.items.length && !cls.allowCustom ? `<div class="notice">De beheerder heeft nog geen ${esc(cls.itemPlural)} klaargezet.</div>` : ''}
+    ${cls.mode === 'list' && !cls.items.length ? `<div class="notice">De beheerder heeft nog geen ${esc(cls.itemPlural)} klaargezet.</div>` : ''}
     ${!current && !manager ? `<p class="muted" style="margin-top:0">Let op: na opslaan kan alleen jij (op dit toestel) of de beheerder van de groep dit nog wijzigen.</p>` : ''}
     <div class="options">${opts}${custom}</div>
     <div class="savebar">
@@ -382,6 +387,7 @@ function openChoice(kidId) {
     </div>`);
 
   const customInput = sheet.querySelector('#custom');
+  if (!useList) setTimeout(() => customInput.focus(), 250);
   sheet.querySelectorAll('[data-opt]').forEach((b) =>
     b.addEventListener('click', () => {
       selected = b.dataset.opt;
@@ -395,6 +401,7 @@ function openChoice(kidId) {
   const path = `classes/${encodeURIComponent(cls.id)}/choices/${kidId}`;
   sheet.querySelector('#save').addEventListener('click', async (e) => {
     if (!selected) return toast(`Kies eerst een ${cls.itemSingular}.`, true);
+    if (selected === '__custom' && !customInput.value.trim()) return toast('Vul eerst in wat je meeneemt.', true);
     const body = selected === '__custom' ? { custom: customInput.value } : { itemId: selected };
     body.editKey = editKey;
     e.target.disabled = true;
@@ -466,7 +473,7 @@ async function renderClassAdmin(id) {
   // Werkkopie; pas bij "Opslaan" naar de server.
   const draft = {
     name: cls.name,
-    allowCustom: cls.allowCustom,
+    mode: cls.mode,
     locked: cls.locked,
     children: cls.children.map((k) => ({ ...k })),
     items: cls.items.map((i) => ({ ...i })),
@@ -519,6 +526,18 @@ async function renderClassAdmin(id) {
       </div>
 
       <div class="card">
+        <h2>🎯 Hoe kiezen ouders?</h2>
+        ${[
+          ['free', '✍️ Vrij invullen', 'Ouders typen zelf wat ze maken of meenemen.'],
+          ['list', '📋 Vaste lijst', `Ouders kiezen uit ${P} die jij vooraf klaarzet.`],
+          ['both', '🔀 Combinatie', `Ouders kiezen uit de lijst óf vullen zelf iets in.`],
+        ]
+          .map(([v, label, hint]) => `<label class="opt mode${draft.mode === v ? ' sel' : ''}"><input type="radio" name="mode" value="${v}" ${draft.mode === v ? 'checked' : ''}><span class="tick"></span><span class="grow">${label}<small>${hint}</small></span></label>`)
+          .join('')}
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="locked" ${draft.locked ? 'checked' : ''}> Keuzes sluiten (ouders kunnen alleen nog kijken)</label>
+      </div>
+
+      ${draft.mode === 'free' ? '' : `<div class="card">
         <h2>🥐 ${cap(P)} (${draft.items.length})</h2>
         <p class="lead">Het getal = hoe vaak iets gekozen mag worden (0 = onbeperkt).</p>
         ${items || `<p class="muted">Nog geen ${P}.</p>`}
@@ -526,9 +545,7 @@ async function renderClassAdmin(id) {
         <details style="margin-top:10px"><summary class="muted">Hele lijst plakken</summary>
           <textarea id="itemPaste" placeholder="Eén per regel. Optioneel aantal erachter, bijv.:&#10;Croissants ; 2&#10;Fruitsalade"></textarea>
           <button class="btn small" id="itemPasteBtn" style="margin-top:8px">Toevoegen</button></details>
-        <label class="check"><input type="checkbox" id="allowCustom" ${draft.allowCustom ? 'checked' : ''}> Ouders mogen ook zelf iets invullen</label>
-        <label class="check"><input type="checkbox" id="locked" ${draft.locked ? 'checked' : ''}> Keuzes sluiten (ouders kunnen alleen nog kijken)</label>
-      </div>
+      </div>`}
 
       <div class="card">
         <h2>✏️ Teksten</h2>
@@ -553,7 +570,7 @@ async function renderClassAdmin(id) {
 
   function sync() {
     draft.name = $app.querySelector('#className').value;
-    draft.allowCustom = $app.querySelector('#allowCustom').checked;
+    draft.mode = $app.querySelector('[name=mode]:checked').value;
     draft.locked = $app.querySelector('#locked').checked;
     $app.querySelectorAll('[data-text]').forEach((inp) => (draft[inp.dataset.text] = inp.value));
     $app.querySelectorAll('.edit-row').forEach((row) => {
@@ -608,13 +625,14 @@ async function renderClassAdmin(id) {
         $app.querySelector(input).focus();
       });
     addFrom('#addKid', '#kidName', draft.children, (name) => ({ id: uid(), name }));
-    addFrom('#addItem', '#itemName', draft.items, (name) => ({ id: uid(), name, max: 1 }));
+    if ($app.querySelector('#addItem')) addFrom('#addItem', '#itemName', draft.items, (name) => ({ id: uid(), name, max: 1 }));
+    $app.querySelectorAll('[name=mode]').forEach((r) => r.addEventListener('change', redraw));
     $app.querySelector('#kidPasteBtn').addEventListener('click', () => {
       sync();
       $app.querySelector('#kidPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((name) => draft.children.push({ id: uid(), name }));
       redraw();
     });
-    $app.querySelector('#itemPasteBtn').addEventListener('click', () => {
+    $app.querySelector('#itemPasteBtn')?.addEventListener('click', () => {
       sync();
       $app.querySelector('#itemPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((line) => {
         const m = line.match(/^(.*?)(?:\s*[;|\t]\s*(\d+))?$/);

@@ -235,3 +235,5 @@ label.field > small { display: block; color: var(--muted); margin: 4px 0 0 4px; 
 .moves { display: flex; flex-direction: column; gap: 4px; flex: none; }
 .moves .ic { width: 34px; height: 24px; border-radius: 8px; font-size: .75rem; }
 .edit-row input[type=number] { width: 58px; }
+label.opt.mode { position: relative; cursor: pointer; margin-bottom: 8px; }
+label.opt.mode input { position: absolute; opacity: 0; pointer-events: none; }

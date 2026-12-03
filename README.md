@@ -18,7 +18,11 @@ kleurt de bal.
 - **Alles instelbaar per groep:** titel, tekst voor ouders, het woord voor een activiteit
   (bijv. hapje/gerecht/taak), de keuzevraag, de kop boven de lijst, de knop en voorbeeldtekst
   voor zelf invullen en de melding na kiezen. `{naam}` wordt de naam van het kind.
-- Per activiteit stel je in hoe vaak die gekozen mag worden (0 = onbeperkt).
+- **Hoe kiezen ouders?** Per groep in te stellen:
+  - *Vrij invullen* (standaard): ouders typen zelf wat ze maken of meenemen.
+  - *Vaste lijst*: ouders kiezen uit activiteiten die de beheerder klaarzet; per activiteit
+    stel je in hoe vaak die gekozen mag worden (0 = onbeperkt).
+  - *Combinatie*: kiezen uit de lijst óf zelf iets invullen.
 - De boom ververst elke 20 seconden en is installeerbaar op de telefoon ("Zet op beginscherm").
 
 ## Online zetten (Netlify)
