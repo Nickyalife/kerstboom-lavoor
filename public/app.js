@@ -679,8 +679,10 @@ async function renderClassAdmin(id) {
     });
   }
 
-  const redraw = () => {
-    sync();
+  // Opnieuw tekenen. Handlers die de lijst al hebben aangepast, geven synced=true mee:
+  // anders zou het oude scherm de zojuist gewijzigde lijst weer overschrijven.
+  const redraw = (synced = false) => {
+    if (!synced) sync();
     dirty = true;
     const y = window.scrollY;
     draw();
@@ -694,14 +696,14 @@ async function renderClassAdmin(id) {
     $app.querySelectorAll('.edit-row').forEach((row) => {
       const list = draft[row.dataset.list];
       const i = +row.dataset.i;
-      row.querySelector('[data-up]').addEventListener('click', () => { sync(); [list[i - 1], list[i]] = [list[i], list[i - 1]]; redraw(); });
-      row.querySelector('[data-down]').addEventListener('click', () => { sync(); [list[i + 1], list[i]] = [list[i], list[i + 1]]; redraw(); });
+      row.querySelector('[data-up]').addEventListener('click', () => { sync(); [list[i - 1], list[i]] = [list[i], list[i - 1]]; redraw(true); });
+      row.querySelector('[data-down]').addEventListener('click', () => { sync(); [list[i + 1], list[i]] = [list[i], list[i + 1]]; redraw(true); });
       row.querySelector('[data-del]').addEventListener('click', () => {
         sync();
         const chosen = row.dataset.list === 'children' && cls.choices[list[i].id];
         if (chosen && !confirm(`${list[i].name} heeft al gekozen. Toch verwijderen?`)) return;
         list.splice(i, 1);
-        redraw();
+        redraw(true);
       });
       row.querySelector('[data-clear]')?.addEventListener('click', async (e) => {
         const kidId = e.target.dataset.clear;
@@ -721,16 +723,16 @@ async function renderClassAdmin(id) {
         if (!v) return;
         sync();
         list.push(make(v));
-        redraw();
+        redraw(true);
         $app.querySelector(input).focus();
       });
     addFrom('#addKid', '#kidName', draft.children, (name) => ({ id: uid(), name }));
     if ($app.querySelector('#addItem')) addFrom('#addItem', '#itemName', draft.items, (name) => ({ id: uid(), name, max: 1 }));
-    $app.querySelectorAll('[name=mode]').forEach((r) => r.addEventListener('change', redraw));
+    $app.querySelectorAll('[name=mode]').forEach((r) => r.addEventListener('change', () => redraw()));
     $app.querySelector('#kidPasteBtn').addEventListener('click', () => {
       sync();
       $app.querySelector('#kidPaste').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((name) => draft.children.push({ id: uid(), name }));
-      redraw();
+      redraw(true);
     });
     $app.querySelector('#itemPasteBtn')?.addEventListener('click', () => {
       sync();
@@ -738,7 +740,7 @@ async function renderClassAdmin(id) {
         const m = line.match(/^(.*?)(?:\s*[;|\t]\s*(\d+))?$/);
         draft.items.push({ id: uid(), name: m[1].trim(), max: m[2] !== undefined ? +m[2] : 1 });
       });
-      redraw();
+      redraw(true);
     });
     $app.querySelector('#saveAll').addEventListener('click', async (e) => {
       sync();
